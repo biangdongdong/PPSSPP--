@@ -9,6 +9,9 @@
 #include "Common/Serialize/SerializeFuncs.h"
 #include "Common/Serialize/SerializeMap.h"
 #include "Core/HLE/HLE.h"
+#include "Core/System.h"
+#include "Common/File/FileUtil.h"
+#include "Common/File/Path.h"
 #include "Core/HLE/ErrorCodes.h"
 #include "Core/HLE/FunctionWrappers.h"
 #include "Core/HLE/sceFont.h"
@@ -1330,7 +1333,16 @@ static int sceFontGetFontInfoByIndexNumber(u32 libHandle, u32 fontInfoPtr, u32 i
 	return hleLogDebug(Log::sceFont, 0);
 }
 
+static int g_fontLogCount = 0;
+static void FontLog(const char *fn, u32 code) {
+	if (g_fontLogCount >= 3000 || getenv("PSPFONTHLE") == nullptr) return;
+	FILE *f = File::OpenCFile(Path(GetSysDirectory(DIRECTORY_PSP)) / "fontlog.log", "a");
+	if (f) { g_fontLogCount++; fprintf(f, "%s code=%04x\n", fn, code); fclose(f); }
+}
+int FontLogCodepointCount() { return g_fontLogCount; }
+
 static int sceFontGetCharInfo(u32 fontHandle, u32 charCode, u32 charInfoPtr) {
+	FontLog("GetCharInfo", charCode);
 	charCode &= 0xffff;
 	if (!Memory::IsValidAddress(charInfoPtr)) {
 		return hleLogError(Log::sceFont, SCE_FONT_ERROR_INVALID_PARAMETER, "bad charInfo pointer");
@@ -1423,6 +1435,7 @@ static int sceFontGetShadowImageRect(u32 fontHandle, u32 charCode, u32 charRectP
 }
 
 static int sceFontGetCharGlyphImage(u32 fontHandle, u32 charCode, u32 glyphImagePtr) {
+	FontLog("GlyphImage", charCode);
 	charCode &= 0xffff;
 	if (!Memory::IsValidAddress(glyphImagePtr)) {
 		ERROR_LOG(Log::sceFont, "sceFontGetCharGlyphImage(%x, %x, %x): bad glyphImage pointer", fontHandle, charCode, glyphImagePtr);
@@ -1439,6 +1452,7 @@ static int sceFontGetCharGlyphImage(u32 fontHandle, u32 charCode, u32 glyphImage
 }
 
 static int sceFontGetCharGlyphImage_Clip(u32 fontHandle, u32 charCode, u32 glyphImagePtr, int clipXPos, int clipYPos, int clipWidth, int clipHeight) {
+	FontLog("GlyphClip", charCode);
 	charCode &= 0xffff;
 	if (!Memory::IsValidAddress(glyphImagePtr)) {
 		return hleLogError(Log::sceFont, SCE_FONT_ERROR_INVALID_PARAMETER, "bad glyphImage pointer");
@@ -1675,3 +1689,4 @@ void Register_sceFont() {
 void Register_sceLibFttt() {
 	RegisterHLEModule("sceLibFttt", ARRAY_SIZE(sceLibFont), sceLibFont);
 }
+

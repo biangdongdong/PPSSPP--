@@ -66,6 +66,9 @@
 #include "Windows/DinputDevice.h"
 #endif
 #include "Windows/EmuThread.h"
+#include "Windows/TextProbe.h"
+#include "Windows/VirtualPad.h"
+#include "Common/UI/SpeechEngine/Engine.h"
 #include "Windows/resource.h"
 
 #include "Windows/MainWindow.h"
@@ -1059,6 +1062,13 @@ namespace MainWindow {
 		}
 
 		case WM_DESTROY:
+			// Stop our own background threads before the emulation thread goes
+			// away: the memory sampler reads guest RAM, and both samplers and
+			// the speech driver are plain std::thread globals that abort the
+			// process if destroyed while still joinable.
+			VirtualPad::Stop();
+			TextProbe::Stop();
+			SpeechEngine::StopEngine();
 			SavePosition();
 			g_InputManager.StopPolling();
 			g_InputManager.Shutdown();

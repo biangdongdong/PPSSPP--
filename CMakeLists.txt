@@ -1,4 +1,4 @@
-# vim:noexpandtab:
+﻿# vim:noexpandtab:
 cmake_minimum_required(VERSION 3.16)
 project(PPSSPP)
 enable_testing()
@@ -885,6 +885,21 @@ add_library(Common STATIC
 	Common/UI/Root.h
 	Common/UI/Screen.cpp
 	Common/UI/Screen.h
+	Common/UI/Speech.cpp
+	Common/UI/Speech.h
+	Common/UI/SpeechEngine/Backend.h
+	Common/UI/SpeechEngine/EnginePaths.h
+	Common/UI/SpeechEngine/EnginePaths.cpp
+	Common/UI/SpeechEngine/PageModel.h
+	Common/UI/SpeechEngine/PageModel.cpp
+	Common/UI/SpeechEngine/FeedBackend.h
+	Common/UI/SpeechEngine/FeedBackend.cpp
+	Common/UI/SpeechEngine/VoiceOut.h
+	Common/UI/SpeechEngine/VoiceOut.cpp
+	Common/UI/SpeechEngine/Engine.h
+	Common/UI/SpeechEngine/Engine.cpp
+	Common/UI/SpeechEngine/Probe.h
+	Common/UI/SpeechEngine/Probe.cpp
 	Common/UI/UI.cpp
 	Common/UI/UI.h
 	Common/UI/Context.cpp
@@ -924,6 +939,8 @@ add_library(Common STATIC
 	Common/GhidraClient.cpp
 	Common/Log.h
 	Common/Log.cpp
+	Common/TextJudge.cpp
+	Common/TextJudge.h
 	Common/Log/ConsoleListener.cpp
 	Common/Log/ConsoleListener.h
 	Common/Log/LogManager.cpp
@@ -948,6 +965,19 @@ add_library(Common STATIC
 	Common/TimeUtil.cpp
 	Common/TimeUtil.h
 )
+
+# The speech layer carries UTF-8 Chinese literals. Scope /utf-8 to just those
+# files: applying it globally upsets third-party sources such as glslang.
+if(MSVC)
+	set_source_files_properties(
+		Common/UI/Speech.cpp
+		Common/UI/View.cpp
+		Common/UI/PopupScreens.cpp
+		Common/UI/Root.cpp
+		UI/AccessibilityScreen.cpp
+		UI/MainScreen.cpp
+		PROPERTIES COMPILE_OPTIONS "/utf-8")
+endif()
 
 if(LIBRETRO)
 	target_include_directories(Common PRIVATE libretro/libretro-common/include)
@@ -1624,6 +1654,10 @@ list(APPEND NativeAppSource
 	UI/GameInfoCache.cpp
 	UI/IAPScreen.cpp
 	UI/IAPScreen.h
+	UI/AccessibilityScreen.h
+	UI/AccessibilityScreen.cpp
+	UI/SpeechSettings.h
+	UI/SpeechSettings.cpp
 	UI/MainScreen.h
 	UI/MainScreen.cpp
 	UI/GameBrowser.h
@@ -2031,6 +2065,8 @@ set(GPU_SOURCES
 	GPU/Common/StencilCommon.cpp
 	GPU/Common/StencilCommon.h
 	GPU/Common/SoftwareTransformCommon.cpp
+	GPU/Common/TextDrawProbe.cpp
+	GPU/Common/TextDrawProbe.h
 	GPU/Common/SoftwareTransformCommon.h
 	GPU/Common/VertexDecoderCommon.cpp
 	GPU/Common/VertexDecoderCommon.h
@@ -2866,6 +2902,10 @@ set(WindowsFiles
 	Windows/XinputDevice.h
 	Windows/main.cpp
 	Windows/main.h
+	Windows/TextProbe.cpp
+	Windows/TextProbe.h
+	Windows/VirtualPad.cpp
+	Windows/VirtualPad.h
 	Windows/ppsspp.rc
 	Windows/resource.h
 	Windows/stdafx.cpp
@@ -3288,3 +3328,5 @@ if(UNIX AND NOT ANDROID AND NOT APPLE)
 		DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/mime/packages"
 	)
 endif()
+
+

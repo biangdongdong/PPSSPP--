@@ -21,7 +21,10 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <fstream>
 #include <functional>
+#include <thread>
 
 #include <mmsystem.h>
 #include <shellapi.h>
@@ -33,6 +36,7 @@
 #include "Common/File/FileUtil.h"
 #include "Common/OSVersion.h"
 #include "Common/GPU/Vulkan/VulkanLoader.h"
+#include "Core/MemMap.h"
 #include "ppsspp_config.h"
 
 #include "Common/System/Display.h"
@@ -56,6 +60,14 @@
 #include "Core/RetroAchievements.h"
 #include "Windows/EmuThread.h"
 #include "Windows/WindowsAudio.h"
+#include "Windows/TextProbe.h"
+#include "GPU/Common/TextDrawProbe.h"
+#include "Common/UI/SpeechEngine/Probe.h"
+#include "Core/HLE/sceFont.h"
+#include "Core/WebServer.h"  // Dev harness: expose the websocket debugger API for scripted probing.
+#include "Windows/VirtualPad.h"
+#include "Common/UI/SpeechEngine/Engine.h"
+#include "Common/UI/SpeechEngine/EnginePaths.h"
 #include "ext/disarm.h"
 
 #include "Common/Log/LogManager.h"
@@ -163,6 +175,77 @@ void System_Vibrate(int length_ms) {
 static void AddDebugRestartArgs() {
 	if (g_logManager.GetConsoleListener()->IsOpen())
 		restartArgs += " -l";
+}
+
+static void WriteRamProbeFiles() {
+	const u8 *ram = Memory::GetPointer(0x08800000);
+	std::ofstream status(ConvertUTF8ToWString(SpeechEngine::DebugPath("ram_dump_status.txt")).c_str(), std::ios::trunc);
+	if (!ram) {
+		status << "no-game\n";
+		return;
+	}
+	const size_t kRamSize = 32 * 1024 * 1024;
+
+	HANDLE h = CreateFileW(ConvertUTF8ToWString(SpeechEngine::DebugPath("ram_dump.bin")).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE) {
+		status << "open_failed err=" << GetLastError() << "\n";
+		return;
+	}
+	const size_t kChunk = 1024 * 1024;
+	size_t done = 0;
+	DWORD lastErr = 0;
+	while (done < kRamSize) {
+		DWORD toWrite = (DWORD)std::min(kChunk, kRamSize - done);
+		DWORD written = 0;
+		if (!WriteFile(h, ram + done, toWrite, &written, nullptr)) {
+			lastErr = GetLastError();
+			break;
+		}
+		if (written == 0) {
+			lastErr = 0xFFFFFFFF;
+			break;
+		}
+		done += written;
+		if (done % (8 * kChunk) == 0) {
+			status << "progress=" << done << "\n";
+		}
+	}
+	CloseHandle(h);
+	status << "ram_bytes=" << kRamSize << "\nwritten=" << done << "\nlast_err=" << lastErr << "\ntime=" << time(nullptr) << "\n";
+	INFO_LOG(Log::UI, "RamDump: wrote %d of %d bytes, err=%d", (int)done, (int)kRamSize, (int)lastErr);
+}
+
+// Background watchdog for the text-extraction probe: every 20 seconds, while a
+// game is running, write the guest RAM once. No key press needed, so the test
+// does not depend on the input system picking F9 up.
+static void RamDumpWatchdog() {
+	for (;;) {
+		Sleep(20000);
+		WriteRamProbeFiles();
+	}
+}
+
+
+static void DumpGuestMemoryForTextProbe() {
+	WriteRamProbeFiles();
+	const u8 *vram = Memory::GetPointer(0x04000000);
+	if (!vram)
+		return;
+	HANDLE h = CreateFileW(ConvertUTF8ToWString(SpeechEngine::DebugPath("vram_dump.bin")).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+		return;
+	DWORD written = 0;
+	WriteFile(h, vram, 2 * 1024 * 1024, &written, nullptr);
+	CloseHandle(h);
+}
+
+static void StartRamDumpWatchdog() {
+	static bool started = false;
+	if (started)
+		return;
+	started = true;
+	std::thread(RamDumpWatchdog).detach();
+	INFO_LOG(Log::UI, "RamDump: watchdog started");
 }
 
 static void PollControllers() {
@@ -969,6 +1052,52 @@ static void WinMainInit() {
 		_dbg_assert_(false);
 	}
 
+	// StartRamDumpWatchdog();  // disabled: the text probe samples RAM in-process instead of dumping it to disk.
+	TextProbe::Start();  // Generic text probe: samples guest RAM and logs candidates.
+	// Step 2 probe evidence sources. Registered here because only the platform
+	// layer can reach the memory scan, the sceFont hook and the texture dump.
+	SpeechEngine::RegisterProbeChannel("mem", []() {
+		SpeechEngine::ProbeChannelResult r;
+		r.id = "mem";
+		TextProbe::Stats st = TextProbe::GetStats();
+		r.hit = st.announced > 0;
+		r.score = r.hit ? 0.85f : 0.0f;
+		r.evidence = "scans=" + std::to_string(st.scans) + " texts=" + std::to_string(st.texts) +
+			" announced=" + std::to_string(st.announced);
+		return r;
+	});
+	SpeechEngine::RegisterProbeChannel("codepoint", []() {
+		SpeechEngine::ProbeChannelResult r;
+		r.id = "codepoint";
+		// Three outcomes must stay separable. Collapsing "switch off" and
+		// "game never calls sceFont" into one line makes the log useless later:
+		// we could not tell a forgotten switch from a genuine negative result.
+		const bool hookArmed = getenv("PSPFONTHLE") != nullptr;
+		int n = FontLogCodepointCount();
+		r.hit = n > 0;
+		r.score = r.hit ? 0.90f : 0.0f;
+		if (n > 0) {
+			r.evidence = "sceFont codes=" + std::to_string(n);
+		} else if (!hookArmed) {
+			r.evidence = "hook off: PSPFONTHLE unset, set it to 1 to test this game";
+		} else {
+			r.evidence = "hook armed (PSPFONTHLE=1) but this game never calls "
+				"sceFont GetCharInfo/GlyphImage/GlyphClip";
+		}
+		return r;
+	});
+	SpeechEngine::RegisterProbeChannel("tex", []() {
+		SpeechEngine::ProbeChannelResult r;
+		r.id = "tex";
+		int n = TextDrawProbe::DumpCount();
+		r.hit = n > 0;
+		r.score = r.hit ? 0.70f : 0.0f;
+		r.evidence = n > 0 ? ("texture dumps=" + std::to_string(n)) :
+			std::string("0: PSPTEXDEC off or no text tiles drawn yet");
+		return r;
+	});
+	VirtualPad::Start();  // Debug harness: injects pad state directly, bypassing OS input.
+
 	net::Init();  // This needs to happen before we load the config. So on Windows we also run it in Main. It's fine to call multiple times.
 
 	// Windows, API init stuff
@@ -1086,6 +1215,31 @@ int WINAPI WinMain(HINSTANCE _hInstance, HINSTANCE hPrevInstance, LPSTR szCmdLin
 	// if it's not loaded here first.
 	g_Config.SetSearchPath(GetSysDirectory(DIRECTORY_SYSTEM));
 	g_Config.Load(configFilename.c_str(), controlsConfigFilename.c_str());
+
+	// Dev harness: the websocket debugger path is disabled here. Starting the local
+	// listener triggers a Windows firewall prompt on every launch, and the in-process
+	// probe channel (E:\probe.cmd) already covers memory reads and breakpoints.
+	// g_Config.iRemoteISOPort = 15600;
+	// StartWebServer(WebServerFlags::DEBUGGER);
+
+	// Debug switch: PSPSINTERP=1 boots with the IR interpreter so memory access
+	// breakpoints are checked in C++ instead of needing JIT recompilation.
+	if (getenv("PSPINTERP") != nullptr) {
+		g_Config.iCpuCore = 2;  // CPUCore::IR_INTERPRETER
+	}
+
+	// Debug switch: PSPDUMPTEX=1 makes PPSSPP dump every new texture as PNG into
+	// memstick/PSP/TEXTURES/<GAMEID>/new/ so an external step can rebuild a glyph table.
+	if (getenv("PSPDUMPTEX") != nullptr) {
+		g_Config.bSaveNewTextures = true;
+		TextDrawProbe::SetEnabled(true);
+	}
+
+	// Debug switch: PSPOCRFEED=1 attaches the external OCR reader's speech queue
+	// without needing the texture dump switch (which is a separate feature).
+	if (getenv("PSPOCRFEED") != nullptr) {
+		TextDrawProbe::EnsureOcrFeed();
+	}
 
 	bool debugLogLevel = false;
 
@@ -1215,7 +1369,12 @@ int WINAPI WinMain(HINSTANCE _hInstance, HINSTANCE hPrevInstance, LPSTR szCmdLin
 
 	//so.. we're at the message pump of the GUI thread
 	for (MSG msg; GetMessage(&msg, NULL, 0, 0); ) { // for no quit
-		if (msg.message == WM_KEYDOWN) {
+		if (msg.message == WM_KEYDOWN && msg.wParam == VK_F9) {
+			// Debug text-probe dump, see DumpGuestMemoryForTextProbe.
+			DumpGuestMemoryForTextProbe();
+			continue;
+		}
+	if (msg.message == WM_KEYDOWN) {
 			//hack to enable/disable menu command accelerate keys
 			MainWindow::UpdateCommands();
 
@@ -1252,6 +1411,12 @@ int WINAPI WinMain(HINSTANCE _hInstance, HINSTANCE hPrevInstance, LPSTR szCmdLin
 		}
 	}
 
+	// 退出前显式停掉虚拟手柄线程：全局 std::thread 若在退出时仍 joinable，
+	// 静态析构会 std::terminate -> abort()，进程留下只能重启清的空壳。
+	VirtualPad::Stop();
+	TextProbe::Stop();
+	SpeechEngine::StopEngine();
+
 	g_VFS.Clear();
 
 	// g_InputManager.StopPolling() is called in WM_DESTROY
@@ -1267,3 +1432,4 @@ int WINAPI WinMain(HINSTANCE _hInstance, HINSTANCE hPrevInstance, LPSTR szCmdLin
 
 	return 0;
 }
+

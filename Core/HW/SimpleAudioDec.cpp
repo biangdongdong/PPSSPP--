@@ -207,7 +207,7 @@ FFmpegAudioDecoder::FFmpegAudioDecoder(PSPAudioType audioType, int sampleRateHz,
 		return;
 	}
 	// Find decoder
-	codec_ = avcodec_find_decoder((AVCodecID)audioCodecId);
+	codec_ = const_cast<AVCodec *>(avcodec_find_decoder((AVCodecID)audioCodecId));
 	if (!codec_) {
 		// Eh, we shouldn't even have managed to compile. But meh.
 		ERROR_LOG(Log::ME, "This version of FFMPEG does not support AV_CODEC_ctx for audio (%s). Update your submodule.", GetCodecName(audioType));

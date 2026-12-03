@@ -553,6 +553,14 @@ std::string Choice::DescribeText() const {
 	return ApplySafeSubstitutions(u->T("%1 choice"), text_);
 }
 
+// Read out loud, not searched for: name first, then the secondary line if there is one.
+std::string Choice::SpokenText() const {
+	std::string s = text_;
+	if (!smallText_.empty())
+		s += "，" + smallText_;
+	return s;
+}
+
 InfoItem::InfoItem(std::string_view text, std::string_view rightText, LayoutParams *layoutParams)
 	: Item(layoutParams), text_(text), rightText_(rightText) {
 	// We set the colors later once we have a UIContext.
@@ -599,6 +607,12 @@ std::string InfoItem::DescribeText() const {
 	return ApplySafeSubstitutions(u->T("%1: %2"), text_, rightText_);
 }
 
+std::string InfoItem::SpokenText() const {
+	if (rightText_.empty())
+		return text_;
+	return text_ + "：" + rightText_;
+}
+
 ItemHeader::ItemHeader(std::string_view text, LayoutParams *layoutParams)
 	: Item(layoutParams), text_(text) {
 	layoutParams_->width = FILL_PARENT;
@@ -627,6 +641,11 @@ void ItemHeader::GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec hor
 std::string ItemHeader::DescribeText() const {
 	auto u = GetI18NCategory(I18NCat::UI_ELEMENTS);
 	return ApplySafeSubstitutions(u->T("%1 heading"), text_);
+}
+
+// Headers are not focusable, so this only speaks when entering a screen.
+std::string ItemHeader::SpokenText() const {
+	return text_;
 }
 
 CollapsibleHeader::CollapsibleHeader(bool *toggle, std::string_view text, LayoutParams *layoutParams)
@@ -738,6 +757,10 @@ std::string PopupHeader::DescribeText() const {
 	return ApplySafeSubstitutions(u->T("%1 heading"), text_);
 }
 
+std::string PopupHeader::SpokenText() const {
+	return text_;
+}
+
 void CheckBox::Toggle() {
 	if (toggle_) {
 		*toggle_ = !(*toggle_);
@@ -819,6 +842,14 @@ std::string CheckBox::DescribeText() const {
 		text += "\n" + smallText_;
 	}
 	return text;
+}
+
+// Name plus the switch state, which is the part a sighted user reads off the tick mark.
+std::string CheckBox::SpokenText() const {
+	const char *state = Toggled() ? "已打开" : "未打开";
+	if (text_.empty())
+		return state;
+	return text_ + "，" + state;
 }
 
 void CheckBox::GetContentDimensions(const UIContext &dc, float &w, float &h) const {
@@ -921,6 +952,10 @@ std::string Button::DescribeText() const {
 	return ApplySafeSubstitutions(u->T("%1 button"), GetText());
 }
 
+std::string Button::SpokenText() const {
+	return std::string(GetText());
+}
+
 void Button::ClickInternal() {
 	Clickable::ClickInternal();
 	UI::PlayUISound(UI::UISound::CONFIRM);
@@ -988,6 +1023,12 @@ void RadioButton::GetContentDimensions(const UIContext &dc, float &w, float &h) 
 std::string RadioButton::DescribeText() const {
 	auto u = GetI18NCategory(I18NCat::UI_ELEMENTS);
 	return ApplySafeSubstitutions(u->T("%1 radio button"), text_);
+}
+
+std::string RadioButton::SpokenText() const {
+	if (value_ && *value_ == thisButtonValue_)
+		return text_ + "，已选中";
+	return text_;
 }
 
 void RadioButton::ClickInternal() {
@@ -1766,6 +1807,12 @@ std::string Slider::DescribeText() const {
 	return StringFromFormat("%d / %d", *value_, maxValue_);
 }
 
+std::string Slider::SpokenText() const {
+	if (showPercent_)
+		return StringFromFormat("%d%%，共 %d%%", *value_, maxValue_);
+	return StringFromFormat("%d，最大 %d", *value_, maxValue_);
+}
+
 void Slider::Update() {
 	View::Update();
 	if (repeat_ >= 0) {
@@ -1919,6 +1966,10 @@ void SliderFloat::Draw(UIContext &dc) {
 
 std::string SliderFloat::DescribeText() const {
 	return StringFromFormat("%0.2f / %0.2f", *value_, maxValue_);
+}
+
+std::string SliderFloat::SpokenText() const {
+	return StringFromFormat("%.1f，最大 %.1f", *value_, maxValue_);
 }
 
 void SliderFloat::Update() {

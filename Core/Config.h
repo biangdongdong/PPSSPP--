@@ -595,6 +595,18 @@ public:
 	int iFirmwareVersion;
 	bool bBypassOSKWithKeyboard;
 
+	// Accessibility speech layer (see Common/UI/Speech.h).
+	bool bSpeechEnabled;          // 朗读界面：总开关
+	int iSpeechVerbosityUI;       // 界面详细度：0 简洁 / 1 标准 / 2 详细
+	int iSpeechVerbosityGame;     // 剧情详细度：同上
+	int iSpeechRatePercent;       // 语速 30-200，100 = 正常
+	int iSpeechVolumePercent;     // 音量 0-100，100 = 系统音量
+	bool bSpeechBeep;             // 提示音
+	bool bSpeechFirstTip;         // 首次自动讲解
+	bool bSpeechDuck;             // 朗读时压低游戏音量
+	int iSpeechDuckPercent;       // 压低到原音量的 25 / 50 / 75
+	std::string sSpeechVoiceUI;   // 界面朗读音色（SAPI token id，空 = 自动选中文音色）
+	std::string sSpeechVoiceGame; // 剧情朗读音色（暂未启用，留给取字阶段）
 
 	// Virtual reality
 	bool bEnableVR;
@@ -792,3 +804,10 @@ std::string DefaultProAdhocServer();
 // TODO: Find a better place for this.
 extern http::RequestManager g_DownloadManager;
 extern Config g_Config;
+
+// Runtime-only ducking of game audio while the speech layer is talking.
+// Target is set by the UI layer (1.0 = no ducking), applied per audio block so
+// the change is smoothed instead of clicking.
+extern float g_volumeDuckTarget;
+extern float g_volumeDuckCurrent;
+float VolumeDuckNextFactor();

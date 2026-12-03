@@ -22,6 +22,8 @@
 #include "Common/Log.h"
 #include "Core/Core.h"
 #include "Core/Debugger/Breakpoints.h"
+#include "Common/Data/Encoding/Utf8.h"
+#include "Common/UI/SpeechEngine/EnginePaths.h"
 #include "Core/Debugger/MemBlockInfo.h"
 #include "Core/Debugger/SymbolMap.h"
 #include "Core/MemMap.h"
@@ -32,16 +34,81 @@
 
 BreakpointManager g_breakpoints;
 
+#if defined(_WIN32)
+// Dev harness: dump every distinct (address, pc) pair that trips a log-only memcheck
+// to a plain text file so external scripts can inspect who reads the watched range.
+#include <cstdio>
+#include <set>
+static std::mutex g_watchLogLock;
+static std::set<unsigned long long> g_watchLogSeen;
+static int g_watchLogCount = 0;
+static bool g_watchLogOn = true;
+
+// Register-driven memory dump: when a memcheck log hit fires at a PC inside
+// [g_wlDumpPcLo, g_wlDumpPcHi], snapshot g_wlDumpLen bytes at the chosen MIPS
+// register (used to capture the text buffer a formatting loop is walking).
+u32 g_wlDumpPcLo = 0;
+u32 g_wlDumpPcHi = 0;
+int g_wlDumpReg = -1;
+int g_wlDumpLen = 300;
+static int g_wlDumpCount = 0;
+#include <map>
+#include <string>
+static std::map<unsigned long long, std::string> g_wlDumpLast;
+#endif
+
 void MemCheck::Log(u32 addr, bool write, int size, u32 pc, const char *reason) const {
 	if (result & BREAK_ACTION_LOG) {
 		const char *type = write ? "Write" : "Read";
+		std::string watchExtra;
 		if (logFormat.empty()) {
 			NOTICE_LOG(Log::MemMap, "CHK %s%i(%s) at %08x (%s), PC=%08x (%s)", type, size * 8, reason, addr, g_symbolMap->GetDescription(addr).c_str(), pc, g_symbolMap->GetDescription(pc).c_str());
 		} else {
 			std::string formatted;
 			g_breakpoints.EvaluateLogFormat(currentDebugMIPS, logFormat, formatted);
 			NOTICE_LOG(Log::MemMap, "CHK %s%i(%s) at %08x: %s", type, size * 8, reason, addr, formatted.c_str());
+			watchExtra = formatted;
 		}
+#if defined(_WIN32)
+		if (g_watchLogOn && g_watchLogCount < 4000) {
+			std::lock_guard<std::mutex> guard(g_watchLogLock);
+			unsigned long long key = ((unsigned long long)pc << 32) | (unsigned long long)(addr & 0xFFFFFFFFu);
+			if (g_watchLogSeen.insert(key).second) {
+				g_watchLogCount++;
+				FILE *lf = _wfopen(ConvertUTF8ToWString(SpeechEngine::DebugPath("watch.log")).c_str(), L"a");
+				if (lf) {
+					fprintf(lf, "HIT %s%d addr=%08x pc=%08x %s\n", write ? "W" : "R", size * 8, addr, pc, watchExtra.c_str());
+				fclose(lf);
+				}
+			}
+			if (g_wlDumpReg >= -2 && (g_wlDumpReg == -2 || (pc >= g_wlDumpPcLo && pc <= g_wlDumpPcHi)) && g_wlDumpCount < 2000 && currentMIPS) {
+				u32 rv = (g_wlDumpReg == -2) ? (addr >= 48 ? addr - 48 : addr) : currentMIPS->r[g_wlDumpReg];
+				const u8 *src = Memory::GetPointer(rv);
+				if (src) {
+					int len = g_wlDumpLen;
+					if (len > 1024) len = 1024;
+					std::string hex;
+					hex.reserve(len * 2);
+					static const char *hd = "0123456789abcdef";
+					for (int i = 0; i < len; i++) {
+						hex.push_back(hd[src[i] >> 4]);
+						hex.push_back(hd[src[i] & 15]);
+					}
+					unsigned long long dkey = ((unsigned long long)pc << 32) | (unsigned long long)(g_wlDumpReg == -2 ? (addr & 0xFFFFFFFFu) : 0u);
+					if (g_wlDumpLast[dkey] != hex) {
+						g_wlDumpLast[dkey] = hex;
+						g_wlDumpCount++;
+						FILE *mf = _wfopen(ConvertUTF8ToWString(SpeechEngine::DebugPath("watchmem.log")).c_str(), L"a");
+						if (mf) {
+							fprintf(mf, "DUMP pc=%08x addr=%08x reg=%d len=%d\n", pc, rv, g_wlDumpReg, len);
+							fprintf(mf, "%s\n", hex.c_str());
+							fclose(mf);
+						}
+					}
+				}
+			}
+		}
+#endif
 	}
 }
 

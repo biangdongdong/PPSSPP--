@@ -21,6 +21,13 @@
 #include <thread>
 #include <memory>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "Common/Thread/ThreadUtil.h"
 #include "Common/Profiler/Profiler.h"
 #include "Common/TimeUtil.h"
@@ -38,9 +45,16 @@
 #include "Core/ELF/ParamSFO.h"
 #include "Core/MemMapHelpers.h"
 #include "Core/System.h"
+#include "Common/TextJudge.h"
 #include "Core/HDRemaster.h"
 #include "Core/SaveState.h"
 #include "Core/HLE/HLE.h"
+#include "Core/System.h"
+#include "Common/TextJudge.h"
+#include "Common/File/FileUtil.h"
+#include "Common/File/Path.h"
+#include <unordered_map>
+#include <vector>
 #include "Core/HLE/HLEHelperThread.h"
 #include "Core/HLE/FunctionWrappers.h"
 #include "Core/HLE/sceKernel.h"
@@ -1041,6 +1055,107 @@ static u32 npdrmRead(FileNode *f, u8 *data, int size) {
 	return size;
 }
 
+static bool g_ioProbeOn = false;
+static bool g_ioProbeInit = false;
+static std::unordered_map<std::string, int> g_ioSeen;
+static void IoProbeNote(const std::string &tag, int size) {
+	if (!g_ioProbeInit) { g_ioProbeOn = (getenv("PSPIOLOG") != nullptr); g_ioProbeInit = true; }
+	if (!g_ioProbeOn) return;
+	auto it = g_ioSeen.find(tag);
+	if (it != g_ioSeen.end()) { it->second += size; return; }
+	if (g_ioSeen.size() >= 4000) return;
+	g_ioSeen[tag] = size;
+	FILE *fp = File::OpenCFile(Path(GetSysDirectory(DIRECTORY_PSP)) / "ioprobe.log", "a");
+	if (fp) { fprintf(fp, "%s size=%d\n", tag.c_str(), size); fclose(fp); }
+}
+
+static void IoSniffWrite(const std::string &tag, int off, const std::string &txt) {
+	static int count = 0;
+	if (count >= 300) return;
+	count++;
+	FILE *fp = File::OpenCFile(Path(GetSysDirectory(DIRECTORY_PSP)) / "iosniff.log", "a");
+	if (fp) { fprintf(fp, "TEXT %s off=0x%x | %s\n", tag.c_str(), off, txt.c_str()); fclose(fp); }
+}
+
+static void Utf16ToUtf8(uint16_t c, std::string &out) {
+	if (c < 0x80) { out.push_back((char)c); }
+	else if (c < 0x800) { out.push_back((char)(0xC0 | (c >> 6))); out.push_back((char)(0x80 | (c & 0x3F))); }
+	else { out.push_back((char)(0xE0 | (c >> 12))); out.push_back((char)(0x80 | ((c >> 6) & 0x3F))); out.push_back((char)(0x80 | (c & 0x3F))); }
+}
+
+static void IoSniffFlush(const std::string &tag, int off, const std::vector<uint16_t> &run) {
+	int cjk = 0, plain = 0;
+	if (!TextJudge::ScoreUtf16(run.data(), run.size(), cjk, plain)) return;
+	std::string s;
+	for (uint16_t c : run) { if (s.size() < 400) Utf16ToUtf8(c, s); }
+	IoSniffWrite(tag, off, "u16:" + s);
+}
+
+// Judge every UTF-16-looking run through the shared v8 gate.
+// Byte-oriented CJK encodings (Big5/GBK/SJIS) are decoded separately below and then
+// run through the same gate, so both memory and IO share one verdict rule.
+#ifdef _WIN32
+static int g_legacyHits = 0;
+static bool IoSniffLegacyOne(const std::string &tag, int start, const std::vector<uint16_t> &run, const char *encName) {
+	if (run.size() < 8) return false;
+	int cjk = 0, plain = 0;
+	if (!TextJudge::ScoreUtf16(run.data(), run.size(), cjk, plain)) return false;
+	std::string s;
+	for (uint16_t c : run) { if (s.size() < 400) Utf16ToUtf8(c, s); }
+	IoSniffWrite(tag, start, std::string(encName) + ":" + s);
+	return true;
+}
+static void IoSniffLegacy(const std::string &tag, const u8 *data, int n) {
+	if (g_legacyHits >= 600) return;
+	if (n < 64) return;
+	struct Enc { int cp; const char *name; };
+	static const Enc encs[] = { {950, "big5"}, {936, "gbk"}, {932, "sjis"} };
+	for (const Enc &e : encs) {
+		std::string w;
+		w.resize((size_t)n * 2 + 2);
+		int cn = (int)MultiByteToWideChar(e.cp, 0, (const char *)data, n, (wchar_t *)w.data(), (int)(w.size() / 2));
+		if (cn <= 0) continue;
+		const uint16_t *p = (const uint16_t *)w.data();
+		std::vector<uint16_t> run;
+		int start = -1;
+		for (int i = 0; i <= cn; i++) {
+			bool keep = i < cn && (TextJudge::IsPlain(p[i]) || TextJudge::IsCJK(p[i]) || TextJudge::IsKana(p[i]) ||
+				TextJudge::IsStrongPunct(p[i]) || p[i] == 0x3000);
+			if (keep) {
+				if (start < 0) { start = i; run.clear(); }
+				if (run.size() < 2000) run.push_back(p[i]);
+			} else if (start >= 0) {
+				if (IoSniffLegacyOne(tag, start, run, e.name)) {
+					if (++g_legacyHits >= 600) return;
+				}
+				start = -1; run.clear();
+			}
+		}
+	}
+}
+#endif
+
+void IoSniff(const std::string &tag, const u8 *data, int n) {
+	if (n < 16 || !g_ioProbeOn) return;
+	std::vector<uint16_t> run;
+	int start = -1, gap = 0;
+	for (int i = 0; i + 1 < n; i += 2) {
+		uint16_t v = (uint16_t)(data[i] | (data[i + 1] << 8));
+		bool keep = TextJudge::IsPlain(v) || TextJudge::IsCJK(v) || TextJudge::IsKana(v) ||
+			TextJudge::IsStrongPunct(v) || v == 0x3000;
+		if (keep) {
+			if (start < 0) { start = i; run.clear(); }
+			if (run.size() < 2000) run.push_back(v);
+		} else if (start >= 0) {
+			if (++gap > 1) { IoSniffFlush(tag, start, run); start = -1; gap = 0; run.clear(); }
+		}
+	}
+	if (start >= 0) IoSniffFlush(tag, start, run);
+#ifdef _WIN32
+	IoSniffLegacy(tag, data, n);
+#endif
+}
+
 static bool __IoRead(int &result, int id, u32 data_addr, int size, int &us) {
 	PROFILE_THIS_SCOPE("io_rw");
 	// Low estimate, may be improved later from the ReadFile result.
@@ -1080,6 +1195,7 @@ static bool __IoRead(int &result, int id, u32 data_addr, int size, int &us) {
 			NotifyMemInfo(MemBlockFlags::WRITE, data_addr, size, tag.c_str(), tag.size());
 			u8 *data = (u8 *)Memory::GetPointerUnchecked(data_addr);
 			u32 validSize = Memory::ClampValidSizeAt(data_addr, size);
+			IoProbeNote(tag, (int)validSize);
 			if (f->npdrm) {
 				result = npdrmRead(f, data, validSize);
 				currentMIPS->InvalidateICache(data_addr, validSize);
@@ -1108,6 +1224,7 @@ static bool __IoRead(int &result, int id, u32 data_addr, int size, int &us) {
 				} else {
 					result = (int)pspFileSystem.ReadFile(f->handle, data, validSize, us);
 				}
+				if (g_ioProbeOn && result > 0) IoSniff(tag, data, (int)result);
 				currentMIPS->InvalidateICache(data_addr, validSize);
 				return true;
 			}
@@ -3109,3 +3226,10 @@ const HLEFunction StdioForKernel[] = {
 void Register_StdioForKernel() {
 	RegisterHLEModule("StdioForKernel", ARRAY_SIZE(StdioForKernel), StdioForKernel);
 }
+
+
+
+
+
+
+

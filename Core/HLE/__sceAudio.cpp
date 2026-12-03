@@ -427,6 +427,8 @@ void __AudioUpdate(bool resetRecording) {
 
 	if (g_Config.bEnableSound) {
 		float multiplier = Volume100ToMultiplier(std::clamp(g_Config.iGameVolume, 0, VOLUMEHI_FULL));
+		// Speech layer ducking: runtime-only scale, smoothed per audio block.
+		multiplier *= VolumeDuckNextFactor();
 		if (PSP_CoreParameter().fpsLimit != FPSLimit::NORMAL || PSP_CoreParameter().fastForward) {
 			if (g_Config.iAltSpeedVolume != -1) {
 				// Multiply in the alt speed volume instead of replacing like before.

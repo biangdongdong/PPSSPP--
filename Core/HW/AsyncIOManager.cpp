@@ -25,6 +25,7 @@
 #include "Core/MIPS/MIPS.h"
 #include "Core/Reporting.h"
 #include "Core/HW/AsyncIOManager.h"
+void IoSniff(const std::string &tag, const u8 *data, int n);
 #include "Core/FileSystems/MetaFileSystem.h"
 
 bool AsyncIOManager::HasOperation(u32 handle) {
@@ -133,6 +134,7 @@ void AsyncIOManager::ProcessEvent(AsyncIOEvent ev) {
 void AsyncIOManager::Read(u32 handle, u8 *buf, size_t bytes, u32 invalidateAddr) {
 	int usec = 0;
 	s64 result = pspFileSystem.ReadFile(handle, buf, bytes, usec);
+	if (result > 0) IoSniff("ASYNC", buf, (int)result);
 	EventResult(handle, AsyncIOResult(result, usec, invalidateAddr));
 }
 
@@ -169,3 +171,4 @@ void AsyncIOManager::DoState(PointerWrap &p) {
 		}
 	}
 }
+

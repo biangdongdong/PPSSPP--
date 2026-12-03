@@ -64,6 +64,17 @@ http::RequestManager g_DownloadManager;
 
 Config g_Config;
 
+float g_volumeDuckTarget = 1.0f;
+float g_volumeDuckCurrent = 1.0f;
+
+float VolumeDuckNextFactor() {
+	// ~8% per audio block: fast enough to hide the first syllable, slow enough not to click.
+	g_volumeDuckCurrent += (g_volumeDuckTarget - g_volumeDuckCurrent) * 0.08f;
+	if (g_volumeDuckTarget >= 0.999f && g_volumeDuckCurrent > 0.999f)
+		g_volumeDuckCurrent = 1.0f;
+	return g_volumeDuckCurrent;
+}
+
 static bool jitForcedOff;
 
 #ifdef _DEBUG
@@ -1096,6 +1107,19 @@ static const ConfigSetting systemParamSettings[] = {
 	ConfigSetting("BypassOSKWithKeyboard", SETTING(g_Config, bBypassOSKWithKeyboard), false, CfgFlag::PER_GAME),
 #endif
 	ConfigSetting("WlanPowerSave", SETTING(g_Config, bWlanPowerSave), (bool) PSP_SYSTEMPARAM_WLAN_POWERSAVE_OFF, CfgFlag::PER_GAME),
+
+	// Accessibility speech layer.
+	ConfigSetting("SpeechUI", SETTING(g_Config, bSpeechEnabled), true, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechVerbosityUI", SETTING(g_Config, iSpeechVerbosityUI), 1, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechVerbosityGame", SETTING(g_Config, iSpeechVerbosityGame), 1, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechRatePercent", SETTING(g_Config, iSpeechRatePercent), 100, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechVolumePercent", SETTING(g_Config, iSpeechVolumePercent), 100, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechBeep", SETTING(g_Config, bSpeechBeep), true, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechFirstTip", SETTING(g_Config, bSpeechFirstTip), true, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechDuck", SETTING(g_Config, bSpeechDuck), true, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechDuckPercent", SETTING(g_Config, iSpeechDuckPercent), 25, CfgFlag::DEFAULT),
+	ConfigSetting("SpeechVoiceUI", SETTING(g_Config, sSpeechVoiceUI), "", CfgFlag::DEFAULT),
+	ConfigSetting("SpeechVoiceGame", SETTING(g_Config, sSpeechVoiceGame), "", CfgFlag::DEFAULT),
 	ConfigSetting("EncryptSave", SETTING(g_Config, bEncryptSave), true, CfgFlag::PER_GAME | CfgFlag::REPORT),
 	ConfigSetting("MemStickSize", SETTING(g_Config, iMemStickSizeGB), 16, CfgFlag::DEFAULT),
 };

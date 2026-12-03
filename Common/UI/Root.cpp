@@ -6,7 +6,9 @@
 #include "Common/Log.h"
 #include "Common/TimeUtil.h"
 #include "Common/UI/Root.h"
+#include "Common/UI/Speech.h"
 #include "Common/UI/ViewGroup.h"
+#include "Common/StringUtils.h"
 
 namespace UI {
 
@@ -101,7 +103,61 @@ View *GetFocusedView() {
 	return focusedView;
 }
 
+namespace {
+
+// Last root laid out, so the position suffix can walk siblings without parent pointers.
+ViewGroup *g_lastRoot = nullptr;
+
+bool FindPathToView(View *node, const View *target, std::vector<View *> &path) {
+	if (!node)
+		return false;
+	path.push_back(node);
+	if (node == target)
+		return true;
+	if (node->IsViewGroup()) {
+		ViewGroup *group = static_cast<ViewGroup *>(node);
+		for (int i = 0; i < group->GetNumSubviews(); i++) {
+			View *child = group->GetViewByIndex(i);
+			if (child && child->GetVisibility() == V_VISIBLE && FindPathToView(child, target, path))
+				return true;
+		}
+	}
+	path.pop_back();
+	return false;
+}
+
+//"，第 3 项，共 12 项" when focus sits in a group of several focusable siblings.
+std::string PositionSuffix(View *view) {
+	if (!g_lastRoot || !view)
+		return "";
+	std::vector<View *> path;
+	if (!FindPathToView(g_lastRoot, view, path) || path.size() < 2)
+		return "";
+	for (int d = (int)path.size() - 1; d >= 1; d--) {
+		View *container = path[d - 1];
+		View *childOnPath = path[d];
+		if (!container->IsViewGroup())
+			break;
+		ViewGroup *group = static_cast<ViewGroup *>(container);
+		int count = 0;
+		int index = -1;
+		for (int i = 0; i < group->GetNumSubviews(); i++) {
+			View *child = group->GetViewByIndex(i);
+			if (!child || child->GetVisibility() != V_VISIBLE || !child->CanBeFocused())
+				continue;
+			if (child == childOnPath)
+				index = count;
+			count++;
+		}
+		if (count >= 3 && index >= 0)
+			return StringFromFormat("，第 %d 项，共 %d 项", index + 1, count);
+	}
+	return "";
+}
+
+}  // namespace
 void SetFocusedView(View *view, FocusFlags cause, bool force) {
+	View *previous = focusedView;
 	if (focusedView) {
 		focusedView->FocusChanged(FocusFlags::LOST_FOCUS | cause);
 	}
@@ -110,6 +166,16 @@ void SetFocusedView(View *view, FocusFlags cause, bool force) {
 		focusedView->FocusChanged(FocusFlags::GOT_FOCUS | cause);
 		if (force) {
 			focusForced = true;
+		}
+		// The one place every focus change passes through, so the one place that speaks.
+		// Not on re-focus of the same view, that would just repeat the same sentence.
+		// INTERRUPT: the focused item is the current state, so the new line must win
+		// over whatever the previous item was still saying.
+		if (focusedView != previous) {
+			std::string spoken = SpokenTextForView(focusedView) + PositionSuffix(focusedView);
+			if (!spoken.empty()) {
+				Speak(spoken, SpeechPriority::INTERRUPT);
+			}
 		}
 	}
 }
@@ -124,6 +190,8 @@ void EnableFocusMovement(bool enable) {
 		focusMoves.clear();
 		heldKeys.clear();
 		focusedView = nullptr;
+		// Keyboard focus is gone (game started, screen closed): stop talking immediately.
+		StopSpeech();
 	}
 }
 
@@ -385,6 +453,7 @@ restart:
 DialogResult UpdateViewHierarchy(ViewGroup *root) {
 	ProcessHeldKeys(root);
 	frameCount++;
+	g_lastRoot = root;
 
 	if (!root) {
 		ERROR_LOG(Log::UI, "Tried to update a view hierarchy from a zero pointer root");
@@ -426,3 +495,4 @@ DialogResult UpdateViewHierarchy(ViewGroup *root) {
 }
 
 }  // namespace UI
+

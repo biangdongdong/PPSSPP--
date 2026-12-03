@@ -148,7 +148,7 @@ bool AVIDump::CreateAVI() {
 		return false;
 #endif
 
-	codec = avcodec_find_encoder(s_codec_context->codec_id);
+	codec = const_cast<AVCodec *>(avcodec_find_encoder(s_codec_context->codec_id));
 	if (!codec)
 		return false;
 	if (avcodec_open2(s_codec_context, codec, nullptr) < 0)

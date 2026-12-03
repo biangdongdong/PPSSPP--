@@ -1099,6 +1099,15 @@ float AbstractChoiceWithValueDisplay::CalculateValueScale(const UIContext &dc, s
 	return 1.0f;
 }
 
+// "Rendering backend，当前 Vulkan" - the value is the whole point of these rows.
+std::string AbstractChoiceWithValueDisplay::SpokenText() const {
+	bool shadow = false;
+	std::string value = ValueText(&shadow);
+	if (value.empty())
+		return text_;
+	return text_ + "，当前 " + value;
+}
+
 std::string ChoiceWithValueDisplay::ValueText(bool *shadow) const {
 	*shadow = false;
 	auto category = GetI18NCategory(category_);

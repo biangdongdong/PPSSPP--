@@ -28,6 +28,7 @@
 #include "GPU/Common/FramebufferManagerCommon.h"
 #include "GPU/Common/GPUStateUtils.h"
 #include "GPU/Common/SoftwareTransformCommon.h"
+#include "GPU/Common/TextDrawProbe.h"
 #include "GPU/Common/TransformCommon.h"
 #include "GPU/Common/VertexDecoderCommon.h"
 #include "GPU/Common/DrawEngineCommon.h"
@@ -562,6 +563,10 @@ void SoftwareTransform::BuildDrawingParams(int prim, int vertexCount, u32 vertTy
 
 	result->action = SW_DRAW_INDEXED;
 	result->drawNumTrans = numTrans;
+
+	if (result->drawBuffer && result->drawNumTrans > 0) {
+		TextDrawProbe::OnDraw(prim, result->drawBuffer, result->drawNumTrans, throughmode);
+	}
 }
 
 void SoftwareTransform::CalcCullParams(float &minZValue, float &maxZValue) const {
@@ -1181,3 +1186,4 @@ bool GetCurrentDrawAsDebugVertices(DrawEngineCommon *drawEngine, int count, std:
 
 	return true;
 }
+

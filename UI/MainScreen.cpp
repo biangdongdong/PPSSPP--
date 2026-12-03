@@ -39,6 +39,8 @@
 #include "Core/Util/GameManager.h"
 
 #include "UI/BackgroundAudio.h"
+#include "UI/AccessibilityScreen.h"
+#include "UI/SpeechSettings.h"
 #include "UI/EmuScreen.h"
 #include "UI/MainScreen.h"
 #include "UI/GameScreen.h"
@@ -282,6 +284,13 @@ void MainScreen::CreateMainButtons(UI::ViewGroup *parent, bool portrait) {
 	if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
 		parent->Add(portrait ? new Choice(ImageID("I_FOLDER_OPEN"), portrait ? new LinearLayoutParams() : nullptr) : new Choice(mm->T("Load", "Load...")))->OnClick.Handle(this, &MainScreen::OnLoadFile);
 	}
+	// Accessibility settings live at the top of the right column: reachable with
+	// the D-pad only, before any game is loaded.
+	if (!portrait) {
+		parent->Add(new Choice("无障碍设置"))->OnClick.Add([this](UI::EventParams &) {
+			this->screenManager()->push(new AccessibilityScreen());
+		});
+	}
 	parent->Add(portrait ? new Choice(ImageID("I_GEAR"), portrait ? new LinearLayoutParams() : nullptr) : new Choice(mm->T("Game Settings", "Settings")))->OnClick.Handle(this, &MainScreen::OnGameSettings);
 	parent->Add(portrait ? new Choice(ImageID("I_INFO"), portrait ? new LinearLayoutParams() : nullptr) : new Choice(mm->T("About PPSSPP")))->OnClick.Handle(this, &MainScreen::OnCredits);
 
@@ -333,6 +342,9 @@ void MainScreen::CreateViews() {
 	// Back button to the bottom left.
 	// Scrolling action menu to the right.
 	using namespace UI;
+
+	// Keep the speech backend in sync with the saved accessibility settings.
+	ApplySpeechSettings();
 
 	const bool vertical = GetDeviceOrientation() == DeviceOrientation::Portrait;
 

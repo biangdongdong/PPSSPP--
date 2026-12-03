@@ -396,6 +396,10 @@ public:
 	virtual std::string DescribeLog() const;
 	// Accessible/searchable description.
 	virtual std::string DescribeText() const { return ""; }
+	// What the speech layer reads out when this view gets focus.
+	// Deliberately separate from DescribeText: that one is built for searching
+	// ("OK choice"), this one is built for listening ("OK，已选中，第 3 项").
+	virtual std::string SpokenText() const { return DescribeText(); }
 
 	virtual void FocusChanged(FocusFlags focusFlags) {}
 	virtual void PersistData(PersistStatus status, std::string anonId, PersistMap &storage);
@@ -576,6 +580,7 @@ public:
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
 	std::string_view GetText() const { return text_; }
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	void SetPadding(int w, int h) {
 		paddingW_ = w;
 		paddingH_ = h;
@@ -612,6 +617,7 @@ public:
 	void Draw(UIContext &dc) override;
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 
 private:
 	void ClickInternal() override;
@@ -633,6 +639,7 @@ public:
 	}
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	bool Key(const KeyInput &input) override;
 	bool Touch(const TouchInput &input) override;
 	void Update() override;
@@ -671,6 +678,7 @@ public:
 		: Clickable(layoutParams), value_(value), minValue_(minValue), maxValue_(maxValue), paddingLeft_(5), paddingRight_(70), repeat_(-1) {}
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	bool Key(const KeyInput &input) override;
 	bool Touch(const TouchInput &input) override;
 	void Update() override;
@@ -750,6 +758,7 @@ public:
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	void SetCentered(bool c) {
 		centered_ = c;
 	}
@@ -842,6 +851,7 @@ public:
 
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 
 	// These are focusable so that long lists of them can be keyboard scrolled.
 	bool CanBeFocused() const override { return true; }
@@ -874,6 +884,7 @@ public:
 
 	void Draw(UIContext &dc) override;
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
+	std::string SpokenText() const override;
 
 	void SetPasswordDisplay() {
 		passwordMasking_ = true;
@@ -905,6 +916,7 @@ public:
 	ItemHeader(std::string_view text, LayoutParams *layoutParams = 0);
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	void GetContentDimensionsBySpec(const UIContext &dc, MeasureSpec horiz, MeasureSpec vert, float &w, float &h) const override;
 	void SetLarge(bool large) { large_ = large; }
 private:
@@ -921,6 +933,7 @@ public:
 	}
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 
 private:
 	std::string text_;
@@ -939,6 +952,7 @@ public:
 
 	void Draw(UIContext &dc) override;
 	std::string DescribeText() const override;
+	std::string SpokenText() const override;
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override;
 
 	//allow external agents to toggle the checkbox
